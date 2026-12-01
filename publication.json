@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-08-18T13:51:04.118286+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:45:58.117055+00:00",
+    "coverArtUpdatedAt": "2026-12-01T21:03:08.702488+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:45:58.107225+00:00",
+      "deployedAt": "2026-12-01T21:03:08.690193+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Color numbered pixel cells with painting and fill tools to reveal vibrant pixel artwork.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:45:58.374Z",
-  "sourceCommit": "a8b991719535644a6e70d15b8292391db9a3bbd9",
-  "bytesReceived": 2311703,
-  "archiveSha256": "0cb8c7d12f33ca15ef6b691384a25882dac4453ae2e06571ad9db739792dc429",
+  "publishedAt": "2026-12-01T21:03:08.914Z",
+  "sourceCommit": "b3b6d19129f5092c9bb1809ece45070f5628a559",
+  "bytesReceived": 2311650,
+  "archiveSha256": "9003a1b2b9c790d9be76f44776efd2a281c01471b5331c46d87ad91293547e45",
   "indexSha256": "6589bbf29c0861eb76e38df1d7f601f96faea12d47c926bfac0ee2bf98b1b079",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2311703,
+    "bytesReceived": 2311650,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
