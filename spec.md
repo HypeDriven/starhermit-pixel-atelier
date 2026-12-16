@@ -1,7 +1,7 @@
 # Pixel Atelier — Specification (StarHermit engine build)
 
 **Status:** running specification of the shipped game.
-**Runtime:** StarHermit engine script game, `engine.version=1.55.0`, `engine.minor=55` (host API 1.55), entry
+**Runtime:** StarHermit engine script game, `engine.version=1.62.0`, `engine.minor=62` (host API 1.62), entry
 `native/main.ts`. Played natively by the StarHermit client and in browsers by the engine's web runtime (the loader
 `index.html` and `starhermit-files.json` written by `npm run package`).
 **Players:** one; local casual boards per canvas, the platform's Score Chase leaderboard when signed in.
@@ -30,8 +30,14 @@ whole canvas is revealed as raised, glowing pixel art on a neon drafting table.
 - Journey: 42 stages in 7 chapters (authored arts and seeded "glimmerkin" creatures); every 6th stage is a mastery
   table with combined rules. Stages unlock in order; a chapter opens when the previous chapter's last stage has stars.
 - Daily Table: one seed and twist (standard, speed, precision, sequence) per UTC day, from the platform's clock when
-  it answered, else the device's.
-- Practice: Calm / Standard / Expert presets with an optional inspectable seed (blank = random).
+  it answered, else the device's. From 2026-12-06 (`DAILY_FRESH_FROM`) the day's canvas is always a picture generated for that date, never one of the authored arts; earlier days keep their published canvases.
+- Practice: Calm / Standard / Expert presets with an optional inspectable seed (blank = random). **Fill number** paints every unpainted cell of the selected number in one undoable action, including disconnected shapes. The connected Region tool remains available for smaller edits. Fill number is enabled only on newly started unranked Practice canvases.
+- **Find next cell** centers and highlights the next unpainted cell of the selected number. Repeating it cycles the remaining matches in grid order without painting cells, changing zoom, or using a scored hint.
+- **Studio:** subject shelves (Animals, Places, Objects, Patterns, Seasonal) open to any picture, started unranked with undo allowed (mode `shelf`, board id `shelf-<art>`, `shelfContent`). The authored arts sit on the first four shelves beside new pictures: the **object studies** (Cube, Sphere, Cylinder), drawn from formulas as solids with shaded faces painted cell by cell (3–4 tones), and the pattern pieces Diamond Weave and Stripe Wave. The **Seasonal** shelf holds short sets that are open only in their window of the UTC year and absent otherwise: Snow Crystal (1 Dec–6 Jan), Heart Bloom (1–14 Feb), Pumpkin Lantern (15 Oct–2 Nov). Studio arts live in `STUDIO_ARTS`, apart from the arts the old dailies pick from, so published dailies never change.
+- **A second picture:** Midnight Window (Places) hides a second image, a nine-cell star across the sky and the moon. When every one of those cells is painted right it appears in its own gold, flashes, a toast and an announcement say so, and the album remembers it; undoing one of the cells hides it again. The shelf row says "hides a second picture" until found.
+- **Album:** finishing a Studio picture or a Daily keeps it in the save (`album`: key → best score, quickest time, first date, the film, the found secret); the Studio header reads pictures finished and total painting time (`stats.playtimeMs`), each shelf row shows ✓, best score and time, and a **Daily pictures** shelf lists the last seven finished dailies by picture name and date. Albums merge between devices by best score. Only Studio pictures and dailies join the album.
+- **Time-lapse:** a finished round's command log is stored as a compact film (≤ 1200 commands, the clock ticks left out). The Studio's Time-lapse button replays it on a fresh board at replay speed (Esc exits), the hidden picture included, and returns to the Studio; a film replays to the identical board.
+- **Picture of the day:** the daily's setup lists "Picture of the day" with the generated picture's name (`meta.picture`) and finished dailies are kept in the album.
 - Challenge: Speed Table, Precision Draft, Hand-Painted, Color Lock at levels I–III.
 - Score Chase: one canvas per ISO week (platform clock), errors count.
 - Themes (cosmetic): Neon Draft, Ember Grid (12 stages), Verdant Circuit (3-day streak), Mono Blueprint (10 stages),
@@ -44,9 +50,10 @@ Title → (Play: the Journey setup of the first stage without stars) or a mode �
 locked) → the round (active ⇄ paused) → the completion wave → results (after 1.4 s; 0.15 s with reduced motion).
 
 - **Title:** logo mark, the gradient wordmark, Play, cards for Daily Table (streak or today's best), Journey (stages
-  done), Practice, Challenge, Score Chase, Learn (lessons done); Profile, Leaderboard, Settings, How to play, Invite a
+  done), Studio (pictures finished), Practice, Challenge, Score Chase, Learn (lessons done); Profile, Leaderboard, Settings, How to play, Invite a
   friend (signed in) and Sign in with StarHermit (signed out); the build / guest note. The drafting table shows
   through a light veil (every other menu screen uses a darker one).
+- **Studio:** the finished count and painting time, then the shelves of pictures (a Time-lapse button beside a finished one) and the daily pictures; a picture opens its setup, and Back returns to the Studio.
 - **Learn:** the lessons (✓ when done). **Journey:** the chapter map of stage cells (number or ★ for mastery,
   ●○○ stars, the name; locked cells dimmed).
 - **Setup:** the canvas summary (size and colors, difficulty stars, expected time, ranked, limits, rules, seed) and a
@@ -196,9 +203,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -216,4 +223,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

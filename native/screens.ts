@@ -38,9 +38,9 @@ import { Content, Progress, Rules, Sessions } from "./game.ts";
 import { N, S, T, contentTitle, fmtTime, num } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import {
-  RESULT_REASONS, addRival, app, camReset, closeConfirm, cloudSync, copyInvite, cycleColor, doHint, doUndo, exitReplay, fresh, hudRects,
+  RESULT_REASONS, addRival, app, camReset, closeConfirm, cloudSync, copyInvite, cycleColor, doHint, doUndo, exitReplay, fillNumber, findNextCell, fresh, hudRects,
   later, leaderboardLine, leaveRound, lessonText, navBack, now, objectiveText, openHelp, openMode, openProfile, openSettings, pauseToggle,
-  quickPlay, removeRival, rename, replayState, replayTutorials, resolvedPalette, restartRound, resultsNext, resultsReplay, resultsRetry,
+  playFilm, quickPlay, removeRival, rename, replayState, replayTutorials, resolvedPalette, restartRound, resultsNext, resultsReplay, resultsRetry,
   resumeRound, selectColor, setBoardScope, setTheme, setTool, setupRows, showBoard, showSetup, signIn, skipAnimations, startLesson, startSetup,
   togglePan, wipe, zoom, type Mode,
 } from "./main.ts";
@@ -194,6 +194,7 @@ function buildScreen(w: number, L: Layout): void {
     case "title": titleScreen(w); break;
     case "learn": learnScreen(w); break;
     case "journey": journeyScreen(w); break;
+    case "studio": studioScreen(w); break;
     case "setup": setupScreen(w); break;
     case "results": resultsScreen(w); break;
     case "profile": profileScreen(w, L); break;
@@ -245,6 +246,7 @@ function titleScreen(w: number): void {
   const cards: [string, string, string, Mode][] = [
     ["btn-daily", T("Daily Table"), done ? T("Done today · best {score}", { score: done.score }) : T("Streak {n} · new canvas", { n: d.daily.streak }), "daily"],
     ["btn-journey", T("Journey"), T("{done} / {total} stages", { done: Object.keys(d.journey.stars).length, total: Content.JOURNEY.length }), "journey"],
+    ["btn-studio", T("Studio"), T("{done} / {total} pictures", { done: Object.keys(d.album).filter((k) => k.startsWith("shelf-")).length, total: Content.allShelfPictures().length }), "shelf"],
     ["btn-practice", T("Practice"), T("Unranked, undo allowed"), "practice"],
     ["btn-challenge", T("Challenge"), T("Constrained rulesets"), "challenge"],
     ["btn-chase", T("Score Chase"), T("Weekly ranked board"), "score-chase"],
@@ -287,6 +289,51 @@ function learnScreen(w: number): void {
     });
   }, { spacing: 8, width: w });
   flow("learn-foot", [backBtn()], w);
+}
+
+// ------------------------------------------------------------------ studio
+function studioScreen(w: number): void {
+  const d = platform.data();
+  const shelves = Content.shelfPictures(platform.utcDate());
+  const done = Object.keys(d.album).length;
+  para(T("Studio"), w, "h2", "studio-h");
+  para(T("{n} pictures finished · {time} painting", { n: done, time: fmtTime(d.stats.playtimeMs) }), w, "dim", "studio-stats");
+  const piece = (id: string, title: string, sub: string, start: (() => void) | null): void => {
+    const film = d.album[id]?.film;
+    const tlW = film ? Math.min(150, w * 0.32) : 0;
+    const bw = film ? w - tlW - 8 : w, inner = bw - 34;
+    ui.row(`${id}-row`, () => {
+      button({
+        id: `pick-${id}`, text: title, name: title, style: "btn-list", width: bw, disabled: !start, act: start ?? (() => {}),
+        content: () => ui.column(`${id}-face`, () => { para(title, inner, "btn-title"); para(sub, inner, "btn-sub"); }, { spacing: 2, width: inner }),
+      });
+      if (film) button({ id: `film-${id}`, text: T("Time-lapse"), name: `${T("Time-lapse")}: ${title}`, style: "btn-ghost", width: tlW, act: () => playFilm(id) });
+    }, { spacing: 8, width: w, align: "center" });
+  };
+  const sub = (id: string, secret: boolean): string => {
+    const e = d.album[id];
+    const base = e ? T("✓ Finished · best {score} · {time}", { score: num(e.score), time: fmtTime(e.ms) }) : T("Not painted yet");
+    return secret ? `${base} · ${e?.secret ? T("second picture found") : T("hides a second picture")}` : base;
+  };
+  for (const sh of Content.SHELVES) {
+    const list = shelves[sh.id] ?? [];
+    if (!list.length) continue;
+    para(T(sh.name), w, "h3", `shelf-${sh.id}`);
+    ui.column(`shelf-${sh.id}-list`, () => {
+      for (const p of list) piece(p.id, contentTitle(p.title), sub(p.id, p.secret), () => { const c = Content.shelfContent(p.id); if (c) showSetup("shelf", c); });
+    }, { spacing: 8, width: w });
+  }
+  const days = Object.keys(d.album).filter((k) => k.startsWith("daily-")).sort().reverse().slice(0, 7);
+  if (days.length) {
+    para(T("Daily pictures"), w, "h3", "shelf-daily");
+    ui.column("shelf-daily-list", () => {
+      for (const id of days) {
+        const c = Content.pieceContent(id);
+        piece(id, `${contentTitle(c?.meta.picture ?? id)} · ${id.slice(6)}`, sub(id, false), null);
+      }
+    }, { spacing: 8, width: w });
+  }
+  flow("studio-foot", [backBtn()], w);
 }
 
 // ------------------------------------------------------------------ journey
@@ -364,7 +411,7 @@ function selectRow(id: string, label: string, idx: number, options: string[], w:
 function setupScreen(w: number): void {
   const s = app.setup;
   if (!s) return;
-  para(s.mode === "journey" && s.content ? contentTitle(s.content.meta.title) : T(s.title), w, "h2", "setup-h");
+  para((s.mode === "journey" || s.mode === "shelf") && s.content ? contentTitle(s.content.meta.title) : T(s.title), w, "h2", "setup-h");
   if (s.content) dl("setup-dl", setupRows(), w);
   if (s.note) para(T(s.note), w, "dim", "setup-note");
   if (s.countdown) para(T("Next table in {time} (platform time).", { time: fmtTime(platform.msUntilNextUtcDay()) }), w, "dim", "setup-countdown");
@@ -803,9 +850,12 @@ function toolsRail(w: number, drawer = false): void {
     }, { spacing: 2, align: "center", width: w - 34 }),
   });
   const k = (a: string): string => keyOf(a);
+  const canLocate = la.colors.some((entry) => entry.color === st.selected);
   const items: Btn[] = [
     tool("tool-brush", T("Brush"), k("brush_tool"), app.tool === "brush", () => setTool("brush")),
     tool("tool-region", T("Region"), k("region_tool"), app.tool === "region", () => setTool("region"), !st.ruleset.tools.region),
+    ...(st.ruleset.tools.wand ? [tool("tool-wand", T("Fill number"), k("fill_number"), undefined, fillNumber, !canLocate)] : []),
+    ...(!app.lesson ? [tool("btn-find-cell", T("Find next cell"), k("find_cell"), undefined, findNextCell, !canLocate)] : []),
     tool("btn-undo", T("Undo"), k("undo"), undefined, doUndo, !la.canUndo),
     tool("btn-hint", T("Hint"), k("hint"), undefined, doHint, !la.canHint),
     { id: "btn-zoom-in", text: "+", name: T("Zoom in"), width: w, act: close(() => zoom(0.8)) },

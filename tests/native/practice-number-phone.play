@@ -1,0 +1,33 @@
+# viewport 390x844@3
+until 600 Paint the table
+touch =Practice
+until 120 Seed (inspectable)
+touch Seed (blank = random)
+type atelier-wand
+touch =Start
+until 600 0:00
+frames 40
+touch Color 1,
+touch =◨
+until 60 Find next cell
+touch =Find next cell
+frames 40
+save found-first
+touch =◨
+until 60 Find next cell
+touch =Find next cell
+frames 40
+save found-next
+touch =◨
+until 60 Fill number
+touch =Fill number
+frames 20
+expect Color 1, 0 of
+save wand-filled
+touch =◨
+until 60 Undo
+touch =Undo
+frames 20
+touch =◧
+until 60 0 / 256 cells
+save wand-undone

@@ -101,6 +101,8 @@ export class Session {
       const r = session.dispatch({ ...entry });
       if (!r.ok) throw new Error(`session: restore failed at ${entry.id}: ${r.reason}`);
     }
+    // Rejected commands consumed ids but are absent from the replay log.
+    if (Number.isSafeInteger(snapshot.cmdSeq)) session.cmdSeq = Math.max(session.cmdSeq, snapshot.cmdSeq);
     // Wall-clock time passed while away (solo simulation stayed paused).
     if (snapshot.savedAt && opts.now) {
       session.lastAwayDuration = Math.max(0, opts.now - snapshot.savedAt);

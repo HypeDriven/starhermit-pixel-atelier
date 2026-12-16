@@ -40,8 +40,8 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
-export type ScreenName = "title" | "learn" | "journey" | "setup" | "results" | "profile" | "board" | "settings" | "help";
-export type Mode = "learn" | "journey" | "daily" | "practice" | "challenge" | "score-chase";
+export type ScreenName = "title" | "learn" | "journey" | "setup" | "results" | "profile" | "board" | "settings" | "help" | "studio";
+export type Mode = "learn" | "journey" | "daily" | "practice" | "challenge" | "score-chase" | "shelf";
 export interface SetupRow { k: string; v: string }
 export interface Setup {
   mode: Mode; title: string; rows: SetupRow[]; note: string; startLabel: string; content: ContentT | null;
@@ -153,6 +153,11 @@ export function toTitle(): void {
 /** Back on a menu screen (data-nav="title"): a paused round's settings return to its pause card. */
 export function navBack(): void {
   audio.play("ui.back");
+  if (app.screen === "setup" && app.setup?.mode === "shelf") {
+    app.appState = "mode-select";
+    openScreen("studio");
+    return;
+  }
   if (app.screen === "settings" && app.settingsFrom === "pause" && app.session && app.appState === "paused") {
     openScreen(null);
     openPause();
@@ -164,6 +169,11 @@ export function openMode(mode: Mode): void {
   if (mode === "learn" || mode === "journey") {
     app.appState = "mode-select";
     openScreen(mode);
+    return;
+  }
+  if (mode === "shelf") {
+    app.appState = "mode-select";
+    openScreen("studio");
     return;
   }
   showSetup(mode, null);
@@ -190,6 +200,8 @@ export function showSetup(mode: Mode, preset: ContentT | null): void {
   let s: Setup;
   if (mode === "journey" && preset) {
     s = { mode, title: contentTitle(preset.meta.title), rows: summaryRows(preset), note: preset.meta.mastery ? "Mastery table — combined mechanics." : "Journey stage.", startLabel: N("Start"), content: preset };
+  } else if (mode === "shelf" && preset) {
+    s = { mode, title: contentTitle(preset.meta.title), rows: summaryRows(preset), note: preset.meta.secret ? N("This picture hides a second one.") : N("A studio picture. Unranked; undo allowed."), startLabel: N("Start"), content: preset };
   } else if (mode === "daily") {
     const c = Content.dailyContent(platform.utcDate());
     s = { mode, title: N("Daily Table"), rows: summaryRows(c), note: N("One shared seed per UTC day."), startLabel: N("Start daily"), content: c, countdown: true };
@@ -210,6 +222,7 @@ function summaryRows(content: ContentT): SetupRow[] {
   const r = content.ruleset;
   const assist = platform.options.timingAssist;
   const rows: SetupRow[] = [
+    ...(content.meta.picture ? [{ k: N("Picture of the day"), v: contentTitle(content.meta.picture) }] : []),
     { k: N("Canvas"), v: T("{w}×{h} · {n} colors", { w: content.width, h: content.height, n: content.palette.length }) },
     { k: N("Difficulty"), v: "★".repeat(Content.difficultyOf(content)) },
     { k: N("Expected"), v: fmtTime(content.par.timeMs) },
@@ -258,6 +271,8 @@ export function startRound(content0: ContentT, mode: Mode): void {
   render.setTheme(theme());
   render.setBoard(content, resolvedPalette());
   render.syncState(app.session.state);
+  secretOn = false;
+  syncSecret(app.session.state, false);
   openScreen(null);
   announce(`${contentTitle(content.meta.title)}. ${objectiveText(content)}`);
   // Countdown — input locked during this shortest resolution phase.
@@ -350,10 +365,11 @@ function onSessionEvents(events: GameEvent[]): void {
   const s = app.session;
   if (!s) return;
   render.applyEvents(events, s.state);
+  syncSecret(s.state, true);
   for (const ev of events) {
     switch (ev.type) {
       case "fill": {
-        audio.play(ev.tool === "region" ? "fill.region" : ev.tool === "drag" ? "fill.drag" : "fill.brush");
+        audio.play(ev.tool === "region" || ev.tool === "wand" ? "fill.region" : ev.tool === "drag" ? "fill.drag" : "fill.brush");
         if ((ev.combo ?? 0) > 0 && ev.combo! % 5 === 0) audio.play("combo", { tier: ev.combo! / 5, combo: ev.combo! });
         app.combo = ev.combo ?? 0;
         if (app.lesson && stroke) {
@@ -414,6 +430,7 @@ function onTerminal(ev: GameEvent): void {
   platform.update((d) => {
     unlocked = Progress.recordRound(d, {
       state, mode: app.mode, contentId: content.id, mastery: !!content.meta.mastery, lessonId: app.lesson && complete ? app.lesson.def.id : null, final,
+      film: complete && (app.mode === "shelf" || app.mode === "daily") ? Progress.filmFrom(s.log) : null, secret: secretOn,
     });
   });
   for (const id of unlocked.themes) toast(T("Theme unlocked: {name}", { name: T(Content.getTheme(id).name) }));
@@ -488,8 +505,50 @@ export function resultsRetry(): void {
   if (app.lastContent) startRound(JSON.parse(JSON.stringify(app.lastContent)) as ContentT, app.mode);
 }
 
+// ------------------------------------------------------------------ the second picture (a few studio canvases)
+let secretOn = false;
+/** Shows the canvas's hidden second picture once every one of its cells is painted right; hides it again if one is undone. */
+function syncSecret(state: Session["state"], announceIt: boolean): void {
+  const sec = app.content?.meta.secret;
+  if (!sec) { secretOn = false; return; }
+  const on = sec.cells.every((i) => state.filled[i] === 1 && !state.wrong[i]);
+  if (on === secretOn) return;
+  secretOn = on;
+  render.setSecret(on ? sec.cells : [], sec.hex);
+  if (on && announceIt) {
+    toast(T("A hidden picture appears: {name}", { name: T(sec.name) }));
+    announce(T("A hidden picture appears: {name}", { name: T(sec.name) }), true);
+    audio.play("combo", { tier: 2, combo: 10 });
+  }
+}
+
 // ------------------------------------------------------------------ the replay (main.js resultsReplay)
 let replaySession: Session | null = null;
+let filmMode = false;
+/** The studio's saved time-lapse of a finished picture: its command film replayed on a fresh board. */
+export function playFilm(pieceId: string): void {
+  const entry = platform.data().album[pieceId];
+  const content = Content.pieceContent(pieceId) as ContentT | null;
+  if (!entry?.film || !content) return;
+  teardownSession(false);
+  app.content = content;
+  app.session = new Sessions.Session(content);
+  app.mode = (content.meta.mode as Mode) || "shelf";
+  app.appState = "results";
+  filmMode = true;
+  openScreen(null);
+  app.replay = true;
+  toast(T("Time-lapse — press Esc to exit"));
+  replaySession = new Sessions.Session(content, { onEvents: (e, st) => { render.applyEvents(e, st); syncSecret(st, true); } });
+  render.setTheme(theme());
+  render.setBoard(content, resolvedPalette(content));
+  render.syncState(replaySession.state);
+  secretOn = false;
+  replaySession.start();
+  replayQueue = Progress.filmCommands(entry.film) as unknown as Snapshot["log"];
+  cancel("replay");
+  after(0, replayStep, "replay");
+}
 let replayQueue: Snapshot["log"] = [];
 export function resultsReplay(): void {
   const s = app.session;
@@ -498,7 +557,9 @@ export function resultsReplay(): void {
   openScreen(null);
   app.replay = true;
   toast(T("Replay — press Esc to exit"));
-  replaySession = new Sessions.Session(snap.content, { onEvents: (e, st) => render.applyEvents(e, st) });
+  filmMode = false;
+  replaySession = new Sessions.Session(snap.content, { onEvents: (e, st) => { render.applyEvents(e, st); syncSecret(st, false); } });
+  secretOn = false;
   render.setBoard(snap.content, resolvedPalette(snap.content));
   render.syncState(replaySession.state);
   replaySession.start();
@@ -510,7 +571,7 @@ function replayStep(): void {
   if (!app.replay || !replaySession) return;
   const cmd = replayQueue.shift();
   if (!cmd) {
-    toast(T("Replay finished"));
+    toast(filmMode ? T("Time-lapse finished") : T("Replay finished"));
     after(900, () => { if (app.replay) exitReplay(); }, "replay");
     return;
   }
@@ -524,6 +585,13 @@ export function exitReplay(): void {
   app.replay = false;
   cancel("replay");
   replaySession = null;
+  if (filmMode) {
+    filmMode = false;
+    teardownSession(false);
+    app.appState = "mode-select";
+    openScreen("studio");
+    return;
+  }
   app.appState = "results";
   openScreen("results");
   if (app.session && app.content) {
@@ -625,6 +693,8 @@ function resumeSnapshot(snap: Snapshot): void {
     render.setTheme(theme());
     render.setBoard(snap.content, resolvedPalette());
     render.syncState(s.state);
+    secretOn = false;
+    syncSecret(s.state, false);
     openScreen(null);
     const awayText = (): string => (away > 45000 ? " " + T("You were away {time} — the table waited, clock paused.", { time: fmtTime(away) }) : "");
     app.pauseSummary = () => T("Restored from your last safe snapshot.") + awayText();
@@ -685,6 +755,25 @@ export function setTool(tool: "brush" | "region"): void {
 }
 export function doUndo(): void { app.session?.undo(); }
 export function doHint(): void { app.session?.hint(); }
+export function fillNumber(): void {
+  const s = app.session;
+  if (!s || s.status !== "active" || !s.state.ruleset.tools.wand) return;
+  const color = s.state.selected;
+  const cell = Rules.legalTargetsForColor(s.state, color)[0];
+  if (cell !== undefined) s.fill(cell, color, "wand");
+}
+export function findNextCell(): void {
+  const s = app.session;
+  if (!s || s.status !== "active" || app.lesson) return;
+  const targets = Rules.legalTargetsForColor(s.state, s.state.selected);
+  const cell = targets.find((candidate) => candidate > app.keyboardCell) ?? targets[0];
+  if (cell === undefined) return;
+  app.keyboardCell = cell;
+  render.focusCell(cell);
+  announceCursor(s.state);
+  flashHint(cell, false);
+  audio.play("select");
+}
 export function zoom(f: number): void { render.zoomBy(f); }
 export function camReset(): void { render.resetCamera(); }
 export function togglePan(): void {
@@ -700,6 +789,9 @@ function moveCursor(dx: number, dy: number): void {
     const x = (app.keyboardCell % s.w) + dx, y = Math.floor(app.keyboardCell / s.w) + dy;
     if (x >= 0 && y >= 0 && x < s.w && y < s.h) app.keyboardCell = y * s.w + x;
   }
+  announceCursor(s);
+}
+function announceCursor(s: Session["state"]): void {
   render.setKeyboardCursor(app.keyboardCell);
   const target = s.targets[app.keyboardCell]!;
   const args = { x: (app.keyboardCell % s.w) + 1, y: Math.floor(app.keyboardCell / s.w) + 1, color: target === 0 ? T("background") : target };
@@ -752,6 +844,8 @@ onAction((e) => {
       break;
     case "undo": later(doUndo); break;
     case "hint": later(doHint); break;
+    case "fill_number": if (fresh()) later(fillNumber); break;
+    case "find_cell": if (fresh()) later(findNextCell); break;
     case "next_color": cycleColor(1); break;
     case "prev_color": cycleColor(-1); break;
     case "region_tool": setTool("region"); break;

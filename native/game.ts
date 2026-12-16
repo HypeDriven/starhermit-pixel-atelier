@@ -12,12 +12,13 @@ import * as rngMod from "../js/rng.js";
 import * as progressMod from "../js/progress.js";
 
 export interface Ruleset {
-  errorPrevention: boolean; tools: { brush: boolean; drag: boolean; region: boolean }; allowUndo: boolean;
+  errorPrevention: boolean; tools: { brush: boolean; drag: boolean; region: boolean; wand?: boolean }; allowUndo: boolean;
   moveLimit: number | null; timeLimitMs: number | null; errorLimit: number | null; sequence: boolean;
 }
 export interface ContentMeta {
   title: string; theme: string; difficulty: number; ranked: boolean; mode: string; tutorial: string | null; stageId: string | null;
   seedInspectable: boolean; chapter?: number; mastery?: boolean; assists?: string[];
+  picture?: string; secret?: { name: string; hex: string; cells: number[] };
 }
 export interface Content {
   id: string; version: number; seed: string; width: number; height: number; palette: string[]; targets: number[];
@@ -75,8 +76,11 @@ export interface SaveData {
   stats: { cellsFilled: number; sessions: number; playtimeMs: number; roundsCompleted: number };
   tutorials: { done: string[] };
   cosmetics: { unlocked: string[]; theme: string };
+  album: Record<string, AlbumEntry>;
   rivals: { name: string; best: number }[];
 }
+export type FilmRow = [string, number | null, number | null, string | null, string | null, number | null];
+export interface AlbumEntry { score: number; ms: number; at: number; film?: FilmRow[]; secret?: boolean }
 export interface SaveDoc { v: number; data: SaveData }
 export interface Options {
   palette: "default" | "contrast" | "cvd"; leftHanded: boolean; holdToDrag: boolean; timingAssist: boolean; haptics: boolean; captions: boolean; cellLabels: boolean;
@@ -85,6 +89,7 @@ export interface Options {
 interface RulesApi {
   TERMINAL: Record<string, string>;
   regionAt(state: State, cell: number): number[];
+  legalTargetsForColor(state: State, color: number): number[];
   legalActions(state: State): { active: boolean; colors: { color: number; remaining: number; sample: number }[]; canUndo: boolean; canHint: boolean };
   isTerminal(state: State): boolean;
   progress(state: State): number;
@@ -95,6 +100,10 @@ interface ContentApi {
   CHALLENGE_TYPES: Record<string, { label: string; blurb: string }>;
   PRACTICE_PRESETS: Record<string, { label: string; size: number; colors: number; blurb: string }>;
   lessonContent(id: string): { lesson: Lesson; content: Content } | null;
+  STUDIO_ARTS: unknown[]; SHELVES: { id: string; name: string }[];
+  shelfPictures(date: string): Record<string, { id: string; art: string; title: string; secret: boolean }[]>;
+  allShelfPictures(): { id: string; art: string; title: string; shelf: string }[];
+  shelfContent(id: string): Content | null; pieceContent(id: string): Content | null;
   dailyContent(date: string): Content; practiceContent(preset: string, seed?: string): Content;
   challengeContent(type: string, level: number, seed?: string): Content; scoreChaseContent(week: string): Content;
   remapPalette(palette: string[], mode: string): string[]; getTheme(id: string): Theme; difficultyOf(c: Content): number;
@@ -104,7 +113,8 @@ interface ProgressApi {
   defaultSave(): SaveDoc; normalize(raw: unknown): SaveDoc; mergeSave(remote: unknown, local: unknown): SaveDoc; sameSave(a: unknown, b: unknown): boolean;
   readForeign(text: string): { save: SaveDoc; options: Partial<Options> } | null; pickOptions(raw: unknown): Partial<Options>;
   starsFor(state: State): number;
-  recordRound(d: SaveData, round: { state: State; mode: string; contentId: string; mastery: boolean; lessonId: string | null; final: Final; now?: number }): { achievements: Achievement[]; themes: string[] };
+  filmFrom(log: LogEntry[]): FilmRow[] | null; filmCommands(film: FilmRow[]): Record<string, unknown>[];
+  recordRound(d: SaveData, round: { state: State; mode: string; contentId: string; mastery: boolean; lessonId: string | null; final: Final; now?: number; film?: FilmRow[] | null; secret?: boolean }): { achievements: Achievement[]; themes: string[] };
   recordScore(boards: unknown, boardId: string, entry: BoardEntry): { boards: Record<string, BoardEntry[]>; rank: number; total: number };
   noteRivalBest(d: SaveData, name: string, score: number): void;
 }

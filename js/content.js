@@ -224,7 +224,7 @@ const ARTS = [
 ];
 
 export function getArt(id) {
-  return ARTS.find((a) => a.id === id) || null;
+  return ARTS.find((a) => a.id === id) || STUDIO_ARTS.find((a) => a.id === id) || null;
 }
 
 function artToContent(art, overrides = {}) {
@@ -436,7 +436,10 @@ export function makeContent(base, ruleset, meta = {}) {
     targets: base.targets.slice(),
     ruleset: {
       errorPrevention: ruleset.errorPrevention !== false,
-      tools: { brush: true, drag: ruleset.tools?.drag !== false, region: regionAllowed },
+      tools: {
+        brush: true, drag: ruleset.tools?.drag !== false, region: regionAllowed,
+        ...(ruleset.tools?.wand === true ? { wand: true } : {}),
+      },
       allowUndo: ruleset.allowUndo !== false,
       moveLimit: ruleset.moveLimit ?? null,
       timeLimitMs: ruleset.timeLimitMs ?? null,
@@ -740,11 +743,16 @@ export function getStage(stageId) {
 // Daily / Practice / Challenge / Score-chase builders
 // ---------------------------------------------------------------------------
 
+// From this UTC day on the Daily is always a picture generated for that date and
+// never one of the authored arts that other modes reuse. Earlier days are
+// untouched (published dailies are immutable; their replays must still verify).
+export const DAILY_FRESH_FROM = '2026-12-06';
+
 export function dailyContent(dateStr) {
   // One shared seed + ruleset per UTC day. Immutable once published.
   const seed = `daily:${dateStr}`;
   const rng = new RNG(seed);
-  const pickArt = rng.chance(0.45);
+  const pickArt = rng.chance(0.45) && String(dateStr) < DAILY_FRESH_FROM;
   let base;
   if (pickArt) {
     base = artToContent(rng.pick(ARTS));
@@ -756,7 +764,7 @@ export function dailyContent(dateStr) {
   if (twist === 'speed') ruleset.timeLimitMs = base.width * base.height * 500;
   if (twist === 'precision') { ruleset.errorPrevention = false; ruleset.errorLimit = 5; }
   if (twist === 'sequence') { ruleset.sequence = true; ruleset.tools = { region: false }; }
-  return makeContent(base, ruleset, {
+  const daily = makeContent(base, ruleset, {
     id: `daily-${dateStr}`,
     title: `Daily — ${dateStr}${twist !== 'standard' ? ` (${twist})` : ''}`,
     mode: 'daily',
@@ -765,6 +773,9 @@ export function dailyContent(dateStr) {
     seed,
     difficulty: 3,
   });
+  // The day's picture name (shown on the setup card and in the album).
+  daily.meta.picture = base.title || 'Untitled';
+  return daily;
 }
 
 export const PRACTICE_PRESETS = {
@@ -777,7 +788,7 @@ export function practiceContent(presetId, seedStr) {
   const preset = PRACTICE_PRESETS[presetId] || PRACTICE_PRESETS.standard;
   const seed = seedStr || `practice:${presetId}:${Date.now().toString(36)}`;
   const base = generateArt(seed, preset.size, preset.colors);
-  return makeContent(base, preset.ruleset, {
+  return makeContent(base, { ...preset.ruleset, tools: { ...preset.ruleset.tools, wand: true } }, {
     id: `practice-${presetId}-${cyrb53(seed).toString(36)}`,
     title: `Practice — ${preset.label}`,
     mode: 'practice',
@@ -882,6 +893,162 @@ export function getTheme(id) {
 }
 
 // ---------------------------------------------------------------------------
+// The Studio: shelves of pictures (kept apart from ARTS so the published
+// dailies, which pick from ARTS by index, never change). Solids and seasonal
+// pieces are drawn from small formulas; every grid is deterministic.
+// ---------------------------------------------------------------------------
+
+const GLYPHS = '.abcdef';
+function gridArt(id, title, w, h, palette, pick, extra = {}) {
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    let row = '';
+    for (let x = 0; x < w; x++) row += GLYPHS[pick(x + 0.5, y + 0.5)] ?? '.';
+    rows.push(row);
+  }
+  const map = {};
+  for (let i = 0; i < palette.length; i++) map[GLYPHS[i]] = i;
+  return { id, title, w, h, palette, map, rows, ...extra };
+}
+function inPoly(px, py, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+const SKY = '#101828';
+
+function solidCube() {
+  const top = [[7, 1], [13, 4], [7, 7], [1, 4]], left = [[1, 4], [7, 7], [7, 13], [1, 10]], right = [[13, 4], [7, 7], [7, 13], [13, 10]];
+  return gridArt('cube', 'Cube Study', 14, 14, [SKY, '#ffe8b0', '#e59a3c', '#8a4b1f'],
+    (x, y) => (inPoly(x, y, top) ? 1 : inPoly(x, y, left) ? 2 : inPoly(x, y, right) ? 3 : 0), { shelf: 'objects' });
+}
+function solidSphere() {
+  return gridArt('sphere', 'Sphere Study', 14, 14, [SKY, '#d7f4ff', '#6cc4e8', '#2b7fb0', '#173f66'], (x, y) => {
+    const dx = (x - 7) / 6.2, dy = (y - 7) / 6.2, r2 = dx * dx + dy * dy;
+    if (r2 > 1) return 0;
+    const dz = Math.sqrt(1 - r2), lit = (-dx * 0.45 - dy * 0.55 + dz * 0.7);
+    return lit > 0.8 ? 1 : lit > 0.45 ? 2 : lit > 0.1 ? 3 : 4;
+  }, { shelf: 'objects' });
+}
+function solidCylinder() {
+  return gridArt('cylinder', 'Cylinder Study', 14, 14, [SKY, '#f6e0ff', '#c58bef', '#8a52c4', '#4d2a86'], (x, y) => {
+    const ex = (x - 7) / 4.6, ey = (y - 3.5) / 1.9;
+    if (ex * ex + ey * ey <= 1) return 1;
+    const bx = (x - 7) / 4.6;
+    const inBody = Math.abs(bx) <= 1 && y >= 3.5 && y <= 11;
+    const ex2 = (x - 7) / 4.6, ey2 = (y - 11) / 1.9;
+    if (!(inBody || (ex2 * ex2 + ey2 * ey2 <= 1 && y > 11))) return 0;
+    return bx < -0.35 ? 2 : bx < 0.4 ? 3 : 4;
+  }, { shelf: 'objects' });
+}
+function snowCrystal() {
+  return gridArt('snow', 'Snow Crystal', 12, 12, [SKY, '#e8f6ff', '#7cc8f0'], (x, y) => {
+    const ax = Math.abs(x - 6), ay = Math.abs(y - 6);
+    if (ax < 0.8 || ay < 0.8 || Math.abs(ax - ay) < 0.8) {
+      return Math.max(ax, ay) > 4.5 ? 2 : 1;
+    }
+    return (Math.min(ax, ay) > 1.4 && Math.min(ax, ay) < 2.2 && Math.max(ax, ay) > 3 && Math.max(ax, ay) < 4.2) ? 2 : 0;
+  }, { shelf: 'seasonal', season: ['12-01', '01-06'] });
+}
+function heartBloom() {
+  return gridArt('heart', 'Heart Bloom', 14, 12, [SKY, '#ff5d8f', '#ffc2d6', '#5fcf80'], (x, y) => {
+    const u = (x - 7) / 4.9, v = (5.6 - y) / 4.3;
+    if (y >= 9 && Math.abs(x - 7) < 1.2) return 3;
+    const q = u * u + v * v - 1;
+    if (q * q * q - u * u * v * v * v < 0) return (u < -0.15 && u > -0.7 && v > 0.15 && v < 0.75) ? 2 : 1;
+    return 0;
+  }, { shelf: 'seasonal', season: ['02-01', '02-14'] });
+}
+function pumpkinLantern() {
+  return gridArt('pumpkin', 'Pumpkin Lantern', 14, 14, [SKY, '#f28c28', '#ffd23f', '#5a8f29'], (x, y) => {
+    const dx = (x - 7) / 6.2, dy = (y - 8.3) / 4.9;
+    if (y > 1.6 && y < 4 && Math.abs(x - 7) < 1.3) return 3;
+    if (dx * dx + dy * dy > 1) return 0;
+    const eye = (Math.abs(x - 4.4) < 1.3 || Math.abs(x - 9.6) < 1.3) && y > 6 && y < 8;
+    const mouth = Math.abs(x - 7) < 3 && y > 9.5 && y < 11.3;
+    return eye || mouth ? 2 : 1;
+  }, { shelf: 'seasonal', season: ['10-15', '11-02'] });
+}
+function diamondWeave() {
+  return gridArt('weave', 'Diamond Weave', 12, 12, ['#101828', '#2ec4b6', '#ff9f1c', '#e71d36'], (x, y) => {
+    const d = Math.abs(((x + y) % 6) - 3) + Math.abs(((x - y + 12) % 6) - 3);
+    return d < 2 ? 3 : d < 4 ? 2 : (Math.floor(x) + Math.floor(y)) % 2 ? 1 : 0;
+  }, { shelf: 'patterns' });
+}
+function stripeWave() {
+  return gridArt('wave', 'Stripe Wave', 14, 10, [SKY, '#3a86ff', '#8338ec', '#ff006e'], (x, y) => {
+    const off = Math.round(Math.sin(x * 0.7) * 1.6);
+    const band = Math.floor((y + off + 10) / 2) % 4;
+    return band;
+  }, { shelf: 'patterns' });
+}
+function midnightWindow() {
+  // Sky, a small moon, a hill and a house; a hidden gold star sits across the sky and the moon.
+  const art = gridArt('midnight', 'Midnight Window', 16, 16, [SKY, '#f4f1de', '#2d6a4f', '#7b4a2d', '#ffd166'], (x, y) => {
+    if ((x - 4.5) ** 2 + (y - 4.5) ** 2 <= 2.4) return 1;
+    if (y >= 13) return 2;
+    if (x > 8 && x < 15 && y > 8 && y < 13) return (x > 10.5 && x < 12.5 && y > 9.5 && y < 11.5) ? 4 : 3;
+    if (y >= 12 || (y > 10.5 && x < 8)) return 2;
+    return 0;
+  }, { shelf: 'places' });
+  art.secret = { name: 'Hidden Star', hex: '#fff176', cells: [[4, 2], [4, 3], [4, 4], [4, 5], [4, 6], [2, 4], [3, 4], [5, 4], [6, 4]] };
+  return art;
+}
+
+export const STUDIO_ARTS = [solidCube(), solidSphere(), solidCylinder(), snowCrystal(), heartBloom(), pumpkinLantern(), diamondWeave(), stripeWave(), midnightWindow()];
+const SHELF_OF = { owl: 'animals', fish: 'animals', shroom: 'animals', boat: 'places', planet: 'places', sprout: 'patterns', mug: 'objects', rocket: 'objects' };
+SHELF_OF.shroom = 'patterns';
+export const SHELVES = [
+  { id: 'animals', name: 'Animals' },
+  { id: 'places', name: 'Places' },
+  { id: 'objects', name: 'Objects' },
+  { id: 'patterns', name: 'Patterns' },
+  { id: 'seasonal', name: 'Seasonal' },
+];
+function monthDay(dateStr) { return String(dateStr).slice(5, 10); }
+export function inSeason(art, dateStr) {
+  if (!art.season) return true;
+  const [a, b] = art.season, md = monthDay(dateStr);
+  return a <= b ? md >= a && md <= b : md >= a || md <= b;
+}
+/** The pictures on each shelf open on this UTC date (the seasonal shelf is empty out of season). */
+export function shelfPictures(dateStr) {
+  const all = [...ARTS, ...STUDIO_ARTS];
+  const out = {};
+  for (const sh of SHELVES) out[sh.id] = [];
+  for (const a of all) {
+    const shelf = a.shelf || SHELF_OF[a.id];
+    if (shelf && out[shelf] && inSeason(a, dateStr)) out[shelf].push({ id: `shelf-${a.id}`, art: a.id, title: a.title, secret: !!a.secret });
+  }
+  return out;
+}
+export function allShelfPictures() {
+  return SHELVES.flatMap((sh) => {
+    return [...ARTS, ...STUDIO_ARTS].filter((a) => (a.shelf || SHELF_OF[a.id]) === sh.id).map((a) => ({ id: `shelf-${a.id}`, art: a.id, title: a.title, shelf: sh.id }));
+  });
+}
+/** A shelf picture's board: unranked, undo allowed, the wand open (like practice). */
+export function shelfContent(pieceId) {
+  const art = getArt(String(pieceId).replace(/^shelf-/, ''));
+  if (!art) return null;
+  const base = artToContent(art, { id: `shelf-${art.id}`, seed: `shelf:${art.id}` });
+  const content = makeContent(base, {}, { id: `shelf-${art.id}`, title: art.title, mode: 'shelf', ranked: false, theme: 'neon-draft', seed: `shelf:${art.id}`, difficulty: art.w * art.h > 200 ? 3 : 2 });
+  if (art.secret) {
+    content.meta.secret = { name: art.secret.name, hex: art.secret.hex, cells: art.secret.cells.map(([x, y]) => y * art.w + x) };
+  }
+  return content;
+}
+/** The content behind an album key: a shelf picture or a daily. */
+export function pieceContent(pieceId) {
+  const id = String(pieceId);
+  if (id.startsWith('daily-')) return dailyContent(id.slice(6));
+  return shelfContent(id);
+}
+
+// ---------------------------------------------------------------------------
 // Run every validator over shipped content (used by tests and boot check)
 // ---------------------------------------------------------------------------
 
@@ -895,5 +1062,6 @@ export function validateAllShipped() {
   }
   validateContent(dailyContent('2026-01-01'), problems);
   validateContent(scoreChaseContent('2026-W01'), problems);
+  for (const p of allShelfPictures()) validateContent(shelfContent(p.id), problems);
   return problems;
 }

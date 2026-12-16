@@ -9,8 +9,10 @@ import { RNG, hashString } from '../js/rng.js';
 import * as rules from '../js/rules.js';
 import {
   validateAllShipped, dailyContent, practiceContent, challengeContent,
-  lessonContent, LESSONS, JOURNEY, generateArt, getArt,
+  lessonContent, LESSONS, JOURNEY, generateArt, getArt, validateContent, DAILY_FRESH_FROM,
+  SHELVES, shelfPictures, allShelfPictures, shelfContent, pieceContent, inSeason, STUDIO_ARTS,
 } from '../js/content.js';
+import { defaultData, normalizeData, mergeData, recordRound, filmFrom, filmCommands } from '../js/progress.js';
 import { Session, boardEntryFromSession, compareBoardEntries } from '../js/session.js';
 
 let passed = 0, failed = 0;
@@ -131,6 +133,37 @@ section('rules: legal actions + invalid reasons');
 }
 
 // ---------------------------------------------------------------------------
+section('practice: fill a number across disconnected cells');
+{
+  const content = testContent({
+    targets: [0, 1, 0, 1, 0, 0, 0, 0, 1, 2, 2, 2],
+    ruleset: { ...testContent().ruleset, tools: { ...testContent().ruleset.tools, wand: true } },
+  });
+  const session = new Session(content);
+  session.start();
+  eq(session.fill(1, 1, 'wand').ok, false, 'wand respects selected number');
+  session.select(1);
+  eq(rules.regionAt(session.state, 1).length, 1, 'region reaches only one of three disconnected cells');
+  eq(session.fill(1, 1, 'wand').ok, true, 'wand accepts selected number');
+  eq(rules.remainingForColor(session.state, 1), 0, 'wand reaches the other disconnected cells');
+  eq(rules.remainingForColor(session.state, 2), 3, 'wand leaves all other numbers available');
+  eq(session.state.stats.actions, 1, 'whole color costs one action');
+  eq(session.state.stats.regionFills, 0, 'wand earns no connected-region bonus');
+  const restored = Session.restore(session.snapshot());
+  eq(rules.hashState(restored.state), rules.hashState(session.state), 'snapshot restores the bulk fill');
+  eq(restored.undo().ok, true, 'undo restores the whole number in one step');
+  eq(rules.remainingForColor(restored.state, 1), 3, 'undo restores all three disconnected cells');
+  eq(Session.verify(restored.envelope(), content).ok, true, 'wand and undo replay with the same hash');
+  const ranked = new Session({ ...content, meta: { ...content.meta, ranked: true } });
+  ranked.start();
+  ranked.select(1);
+  eq(ranked.fill(1, 1, 'wand').reason, rules.INVALID.TOOL_DISABLED, 'ranked games reject the wand');
+  const old = new Session(testContent());
+  old.start();
+  old.select(1);
+  eq(old.fill(2, 1, 'wand').reason, rules.INVALID.TOOL_DISABLED, 'archived content without the flag keeps its tools');
+}
+
 section('rules: error prevention off + error limit terminal');
 {
   const c = testContent({
@@ -303,6 +336,36 @@ section('content: all shipped content validates');
   const d2 = dailyContent('2026-08-17');
   eq(JSON.stringify(d1.targets), JSON.stringify(d2.targets), 'daily immutable for a date');
   ok(d1.id !== dailyContent('2026-08-18').id, 'daily differs by date');
+  // A new picture each day: from DAILY_FRESH_FROM every daily is generated for
+  // its date (never an authored art, never a repeat); earlier dailies are unchanged.
+  eq(DAILY_FRESH_FROM, '2026-12-06', 'fresh-daily cutover date');
+  const authored = new Set(['sprout', 'mug', 'rocket', 'fish', 'shroom', 'owl', 'boat', 'planet'].map((id) => {
+    const a = getArt(id);
+    return `${a.w}x${a.h}:${a.rows.map((r) => [...r.padEnd(a.w, '.')].map((ch) => a.map[ch]).join('')).join('')}`;
+  }));
+  let legacyArt = 0;
+  for (let i = 0; i < 80; i++) {
+    const day = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    const c = dailyContent(day);
+    if (authored.has(`${c.width}x${c.height}:${c.targets.join('')}`)) legacyArt++;
+  }
+  ok(legacyArt > 0, 'dailies before the cutover still include authored arts (unchanged)');
+  const seen = new Set();
+  let prevTargets = '';
+  for (let i = 0; i < 60; i++) {
+    const day = new Date(Date.UTC(2026, 11, 6 + i)).toISOString().slice(0, 10);
+    const c = dailyContent(day);
+    const sig = `${c.width}x${c.height}:${c.targets.join('')}`;
+    ok(c.seed === `daily:${day}`, `fresh daily ${day} seeded by date`);
+    ok(!authored.has(sig), `fresh daily ${day} is not an authored art`);
+    ok(!seen.has(sig), `fresh daily ${day} is a picture not seen on an earlier day`);
+    ok(sig !== prevTargets, `fresh daily ${day} differs from the day before`);
+    eq(validateContent(c, []).length, 0, `fresh daily ${day} validates`);
+    eq(JSON.stringify(dailyContent(day).targets), JSON.stringify(c.targets), `fresh daily ${day} deterministic`);
+    seen.add(sig); prevTargets = sig;
+  }
+  // The day before the cutover still follows the old rule (pinned).
+  eq(dailyContent('2026-12-05').id, 'daily-2026-12-05', 'pre-cutover daily id kept');
   // Generator determinism.
   eq(hashString(JSON.stringify(generateArt('x', 16, 4).targets)),
      hashString(JSON.stringify(generateArt('x', 16, 4).targets)), 'generator deterministic');
@@ -397,6 +460,64 @@ section('session: boards, tie-breaks');
   ok(compareBoardEntries(a, b) < 0, 'tie → fewer errors wins');
   const c = { ...a, sessionId: 'z' };
   ok(compareBoardEntries(a, c) < 0, 'full tie → stable session id');
+}
+
+// ---------------------------------------------------------------------------
+section('studio: shelves, seasons, album, time-lapse, second picture');
+{
+  const all = allShelfPictures();
+  ok(all.length >= 17, 'the shelves hold every authored art and the new studies');
+  eq(new Set(all.map((p) => p.id)).size, all.length, 'shelf picture ids are unique');
+  for (const sh of SHELVES.filter((x) => x.id !== 'seasonal')) ok(all.some((p) => p.shelf === sh.id), `shelf ${sh.id} is not empty`);
+  eq(shelfPictures('2026-12-05').seasonal.map((p) => p.art).join(), 'snow', 'December opens the snow crystal');
+  eq(shelfPictures('2026-02-10').seasonal.map((p) => p.art).join(), 'heart', 'mid February opens the heart bloom');
+  eq(shelfPictures('2026-10-20').seasonal.map((p) => p.art).join(), 'pumpkin', 'late October opens the pumpkin lantern');
+  eq(shelfPictures('2026-06-15').seasonal.length, 0, 'the seasonal shelf is empty out of season');
+  ok(inSeason(getArt('snow'), '2027-01-05') && !inSeason(getArt('snow'), '2027-01-07'), 'the snow season wraps the new year');
+  for (const p of all) {
+    const c = shelfContent(p.id);
+    ok(c && c.meta.mode === 'shelf' && !c.meta.ranked, `${p.id} is an unranked shelf board`);
+    ok(validateContent(c).length === 0, `${p.id} validates`);
+    const same = shelfContent(p.id);
+    eq(JSON.stringify(same), JSON.stringify(c), `${p.id} is deterministic`);
+  }
+  ok(STUDIO_ARTS.some((a) => a.shelf === 'objects' && a.rows.join('').match(/[bcd]/)), 'object studies are shaded in several tones');
+  eq(pieceContent('daily-2026-12-06').meta.picture, dailyContent('2026-12-06').meta.picture, 'a daily keeps its picture name');
+  ok(dailyContent('2026-12-06').meta.picture.length > 3, 'the daily has a named picture');
+
+  // The second picture: its cells span two target colors, and the whole board is paintable.
+  const mid = shelfContent('shelf-midnight');
+  ok(mid.meta.secret.cells.length === 9, 'the midnight window hides a nine-cell star');
+  ok(new Set(mid.meta.secret.cells.map((i) => mid.targets[i])).size >= 2, 'the hidden star spans two colors');
+
+  // The album: a finished picture is kept with its film, which replays to the same result.
+  const content = shelfContent('shelf-cube');
+  const s = new Session(content);
+  s.start();
+  for (let i = 0; i < content.targets.length; i++) s.fill(i, content.targets[i], 'brush');
+  s.advanceTime(1000);
+  ok(s.status === 'complete', 'a shelf picture completes');
+  const d = defaultData();
+  const final = rules.scoreBreakdown(s.state);
+  const film = filmFrom(s.log);
+  ok(film && film.length === content.targets.length, 'the film keeps every painted command');
+  recordRound(d, { state: s.state, mode: 'shelf', contentId: content.id, final, film, now: 5 });
+  ok(d.album['shelf-cube'].score === final.total && d.album['shelf-cube'].film.length === film.length, 'the album keeps the score and film');
+  recordRound(d, { state: s.state, mode: 'practice', contentId: 'practice-x', final, film, now: 6 });
+  eq(Object.keys(d.album).length, 1, 'only studio pictures and dailies join the album');
+  const back = normalizeData(JSON.parse(JSON.stringify(d)));
+  eq(JSON.stringify(back.album), JSON.stringify(d.album), 'the album survives a save round trip');
+  eq(Object.keys(normalizeData({ album: { evil: { score: 1 }, 'shelf-x': { score: 'a', film: 'no' } } }).album).join(), 'shelf-x', 'a stored album is cleaned');
+  const r = new Session(content);
+  r.start();
+  for (const cmd of filmCommands(film)) r.dispatch(cmd);
+  r.advanceTime(1000);
+  eq(rules.hashState(r.state), rules.hashState(s.state), 'the time-lapse replays to the identical board');
+  const merged = mergeData({ album: { 'shelf-cube': { score: 10, ms: 9000, at: 3 } } }, d);
+  ok(merged.album['shelf-cube'].score === final.total && merged.album['shelf-cube'].film, 'merging keeps the better score and its film');
+  const empty = defaultData();
+  recordRound(empty, { state: s.state, mode: 'daily', contentId: 'daily-2026-12-06', final, film: null, now: 9 });
+  ok(empty.album['daily-2026-12-06'] && !empty.album['daily-2026-12-06'].film, 'a daily is kept in the album');
 }
 
 // The save model (js/progress.js) is tested in tests/progress.test.mjs.

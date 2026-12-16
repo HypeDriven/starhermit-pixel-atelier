@@ -31,10 +31,45 @@ export function defaultData() {
     tutorials: { done: [] },
     cosmetics: { unlocked: ['neon-draft'], theme: 'neon-draft' },
     rivals: [],
+    album: {},
   };
 }
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/** Finished pictures: key (shelf-… / daily-DATE) → { score, ms, at, film?, secret? }. */
+export const FILM_MAX = 1200;
+function normalizeAlbum(raw) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj(raw))) {
+    if (!/^(shelf|daily)-[\w.-]+$/.test(k) || !v || typeof v !== 'object') continue;
+    const e = { score: Number(v.score) || 0, ms: Number(v.ms) || 0, at: Number(v.at) || 0 };
+    if (Array.isArray(v.film) && v.film.length && v.film.length <= FILM_MAX && v.film.every(Array.isArray)) e.film = v.film;
+    if (v.secret === true) e.secret = true;
+    out[k] = e;
+  }
+  return out;
+}
+/** A round's replay log as a compact film: [type, cell, color, tool, stroke, dtMs] per command. */
+export function filmFrom(log) {
+  const film = [];
+  for (const c of log) {
+    if (c.type === 'start' || c.type === 'tick') continue;
+    film.push([c.type, c.cell ?? null, c.color ?? null, c.tool ?? null, c.stroke ?? null, c.dtMs ?? null]);
+  }
+  return film.length <= FILM_MAX ? film : null;
+}
+export function filmCommands(film) {
+  return film.map(([type, cell, color, tool, stroke, dtMs]) => {
+    const c = { type };
+    if (cell != null) c.cell = cell;
+    if (color != null) c.color = color;
+    if (tool != null) c.tool = tool;
+    if (stroke != null) c.stroke = stroke;
+    if (dtMs != null) c.dtMs = dtMs;
+    return c;
+  });
+}
 
 /** Any stored shape (engine save data, or the browser build's data) → a full progress document. */
 export function normalizeData(d0) {
@@ -52,6 +87,7 @@ export function normalizeData(d0) {
       unlocked: Array.isArray(obj(d.cosmetics).unlocked) && obj(d.cosmetics).unlocked.length ? [...new Set(['neon-draft', ...obj(d.cosmetics).unlocked])] : ['neon-draft'],
       theme: typeof obj(d.cosmetics).theme === 'string' ? obj(d.cosmetics).theme : 'neon-draft',
     },
+    album: normalizeAlbum(d.album),
     rivals: Array.isArray(d.rivals) ? d.rivals.filter((r) => r && typeof r.name === 'string').map((r) => ({ name: r.name, best: Number(r.best) || 0 })) : [],
   };
 }
@@ -98,7 +134,18 @@ export function mergeData(remote, local) {
     tutorials: { done: [...new Set([...r.tutorials.done, ...l.tutorials.done])] },
     cosmetics: { theme: l.cosmetics.theme, unlocked: [...new Set([...r.cosmetics.unlocked, ...l.cosmetics.unlocked])] },
     rivals,
+    album: mergeAlbum(r.album, l.album),
   };
+}
+function mergeAlbum(a, b) {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    const hit = out[k];
+    if (!hit) { out[k] = v; continue; }
+    const better = v.score > hit.score ? v : hit, other = better === v ? hit : v;
+    out[k] = { ...better, ms: Math.min(better.ms || Infinity, other.ms || Infinity) === Infinity ? 0 : Math.min(better.ms || Infinity, other.ms || Infinity), at: Math.min(hit.at || Infinity, v.at || Infinity) === Infinity ? 0 : Math.min(hit.at || Infinity, v.at || Infinity), ...(better.film || other.film ? { film: better.film || other.film } : {}), ...(better.secret || other.secret ? { secret: true } : {}) };
+  }
+  return out;
 }
 export function mergeSave(remote, local) {
   return { v: SAVE_SCHEMA, data: mergeData(obj(remote).data, obj(local).data) };
@@ -161,6 +208,7 @@ export function dayBefore(date) {
  */
 export function recordRound(d, round) {
   const { state, mode, contentId, mastery, lessonId, final } = round;
+  const film = round.film || null;
   const now = round.now ?? Date.now();
   const complete = state.status === 'complete';
   const unlocked = [];
@@ -180,6 +228,15 @@ export function recordRound(d, round) {
     if (d.daily.lastDate === date) { /* already counted */ }
     else if (d.daily.lastDate === dayBefore(date)) { d.daily.streak += 1; d.daily.lastDate = date; }
     else { d.daily.streak = 1; d.daily.lastDate = date; }
+  }
+  if ((mode === 'shelf' || mode === 'daily') && complete) {
+    const prev = d.album[contentId];
+    const keep = !prev || final.total >= prev.score;
+    const entry = { score: Math.max(prev?.score || 0, final.total), ms: prev ? Math.min(prev.ms || state.elapsedMs, state.elapsedMs) : state.elapsedMs, at: prev?.at || now };
+    const f = keep ? film : prev?.film;
+    if (f) entry.film = f;
+    if (round.secret || prev?.secret) entry.secret = true;
+    d.album[contentId] = entry;
   }
   const grant = (key) => {
     if (!d.achievements[key]) {

@@ -1,0 +1,26 @@
+# The Studio on a desktop (1280 x 800): the shelves, a picture's setup, a round on it, the pause card and back to the studio.
+# viewport 1280x800@1
+until 600 Paint the table
+frames 10
+click =Studio
+until 120 pictures finished
+expect Objects
+expect Cube Study
+expect Not painted yet
+frames 10
+save studio
+click =Cube Study
+until 120 A studio picture
+frames 10
+save studio-setup
+key Escape 1
+until 120 pictures finished
+click =Midnight Window
+until 120 hides a second one
+frames 5
+click =Start
+until 600 0:00
+frames 30
+save studio-round
+key Escape 1
+frames 10

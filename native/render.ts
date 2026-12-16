@@ -241,6 +241,8 @@ fitShadow();
 interface CellView { h: number; targetH: number; v: number; flash: number; filled: boolean; wrong: number; delay: number }
 let cells: CellView[] = [];
 let ghostCells = new Set<number>();
+let secretCells = new Set<number>();
+let secretHex = "#fff176";
 let selectedColor = -1;
 
 let time = 0, ambT = 0;
@@ -523,7 +525,7 @@ function cellBaseColor(i: number, out = tmpC): Color {
   const c = cells[i]!;
   const target = content!.targets[i]!;
   const p = color(palette[target] ?? "#ffffff");
-  if (c.filled) return out.copy(p);
+  if (c.filled) return secretCells.has(i) ? out.copy(color(secretHex)) : out.copy(p);
   if (c.wrong) return out.copy(color(palette[c.wrong - 1] ?? "#ff0000")).multiplyScalar(0.75);
   return out.copy(color(theme?.cellEmpty ?? "#141d33")).lerp(p, 0.22);
 }
@@ -557,6 +559,7 @@ export function setBoard(c: Content, pal: string[]): void {
   cells = [];
   for (let i = 0; i < W * H; i++) cells.push({ h: 0, targetH: H_EMPTY, v: 0, flash: 0, filled: false, wrong: 0, delay: 0 });
   ghostCells = new Set();
+  secretCells = new Set();
   const group = new Group();
   boardGroup = group;
   scene.add(group);
@@ -648,6 +651,16 @@ export function syncState(state: State): void {
   rebuildWrong(state);
 }
 
+/** The hidden second picture of a studio canvas: its cells show their own color and flash once. */
+export function setSecret(list: number[], hex: string): void {
+  const was = secretCells;
+  secretCells = new Set(list);
+  secretHex = hex;
+  if (!cellMesh) return;
+  recolorAll();
+  for (const i of secretCells) if (!was.has(i) && cells[i]) cells[i]!.flash = reducedMotion ? 0.6 : 1.6;
+}
+
 /** render.js applyEvents. */
 export function applyEvents(events: GameEvent[], state: State): void {
 
@@ -662,7 +675,7 @@ export function applyEvents(events: GameEvent[], state: State): void {
           if (reducedMotion) c.h = H_FILLED;
           cellMesh.setColorAt(i, cellBaseColor(i));
           const { x, z } = cellPos(i);
-          spawnBurst(sparks, x, H_FILLED + 0.1, z, palette[ev.color!] ?? "#ffffff", ev.tool === "region" ? 2 : 5);
+          spawnBurst(sparks, x, H_FILLED + 0.1, z, palette[ev.color!] ?? "#ffffff", ev.tool === "region" || ev.tool === "wand" ? 2 : 5);
         }
         colorDirty = markerDirty = true;
         break;
@@ -829,6 +842,11 @@ export function fitCamera(immediate = false): void {
   }
 }
 export function resetCamera(): void { fitCamera(); onCameraChange?.(); }
+export function focusCell(i: number): void {
+  const { x, z } = cellPos(i);
+  cam.tx = x;
+  cam.tz = z;
+}
 export function panBy(dx: number, dy: number): void {
   const scale = cam.d / Math.max(1, win.h) * 1.6;
   cam.tx -= dx * scale;

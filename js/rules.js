@@ -96,6 +96,9 @@ export function createState(content) {
     undoStack: [],    // inverses of fill commands (only when ruleset.allowUndo)
     final: null,      // score breakdown once terminal
   };
+  if (content.meta?.mode !== 'practice' || content.meta.ranked) {
+    delete state.ruleset.tools.wand;
+  }
   state.seqColor = nextSequenceColor(state, -1);
   return state;
 }
@@ -108,6 +111,7 @@ function normalizeRuleset(r = {}) {
       brush: tools.brush !== false,
       drag: tools.drag !== false,
       region: tools.region !== false,
+      ...(tools.wand === true ? { wand: true } : {}),
     },
     allowUndo: r.allowUndo !== false,
     moveLimit: Number.isInteger(r.moveLimit) ? r.moveLimit : null,
@@ -195,7 +199,7 @@ function validateFill(state, cmd) {
   const { cell, color, tool } = cmd;
   if (!Number.isInteger(cell) || cell < 0 || cell >= totalCells(state)) return reject(INVALID.OUT_OF_BOUNDS);
   if (!Number.isInteger(color) || color < 0 || color >= state.palette.length) return reject(INVALID.BAD_COLOR);
-  const toolName = tool === 'region' ? 'region' : 'brush';
+  const toolName = tool === 'region' || tool === 'wand' ? tool : 'brush';
   if (!state.ruleset.tools[toolName] && !(toolName === 'brush' && cmd.stroke && state.ruleset.tools.drag)) {
     return reject(INVALID.TOOL_DISABLED);
   }
@@ -203,6 +207,11 @@ function validateFill(state, cmd) {
     return reject(INVALID.COLOR_LOCKED, { required: state.seqColor });
   }
   const target = state.targets[cell];
+  if (toolName === 'wand') {
+    if (color !== state.selected || color !== target) return reject(INVALID.REGION_MISMATCH, { target });
+    if (state.filled[cell]) return reject(INVALID.ALREADY_FILLED);
+    return { ok: true, toolName, target };
+  }
   if (toolName === 'region') {
     if (state.filled[cell] && !state.wrong[cell]) return reject(INVALID.ALREADY_FILLED);
     if (color !== target) return reject(INVALID.REGION_MISMATCH, { target });
@@ -244,22 +253,22 @@ function applyFill(state, cmd, check) {
   const inverse = { kind: 'fill', cells: [], wrongBefore: [], statsBefore: { ...s }, seqBefore: state.seqColor };
   const isStrokeStart = cmd.stroke && !cmd.strokeContinuation;
 
-  if (check.toolName === 'region') {
-    const region = regionAt(state, cmd.cell);
-    if (region.length === 0) return reject(INVALID.ALREADY_FILLED);
-    for (const c of region) {
+  if (check.toolName !== 'brush') {
+    const cells = check.toolName === 'wand' ? legalTargetsForColor(state, cmd.color) : regionAt(state, cmd.cell);
+    if (cells.length === 0) return reject(INVALID.ALREADY_FILLED);
+    for (const c of cells) {
       inverse.cells.push(c);
       inverse.wrongBefore.push(state.wrong[c]);
       state.filled[c] = 1;
       state.wrong[c] = 0;
     }
-    s.correct += region.length;
+    s.correct += cells.length;
     s.actions += 1;
-    s.regionFills += 1;
+    if (check.toolName === 'region') s.regionFills += 1;
     s.combo += 1;
     s.comboPoints += Math.min(s.combo, SCORE.COMBO_CAP);
     s.bestCombo = Math.max(s.bestCombo, s.combo);
-    events.push({ type: 'fill', tool: 'region', cells: region, color: cmd.color, combo: s.combo });
+    events.push({ type: 'fill', tool: check.toolName, cells, color: cmd.color, combo: s.combo });
   } else {
     const c = cmd.cell;
     const wasWrong = state.wrong[c];
